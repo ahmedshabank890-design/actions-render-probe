@@ -1,0 +1,59 @@
+name: 02 python ffmpeg render
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install ffmpeg and xvfb
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg xvfb
+      - name: Versions
+        run: |
+          mkdir -p out
+          {
+            echo "## python"; python3 --version
+            echo "## pip"; python3 -m pip --version
+            echo "## ffmpeg"; ffmpeg -version | head -4
+            echo "## ffprobe"; ffprobe -version | head -2
+            echo "## xvfb"; xvfb-run --help 2>&1 | head -2
+          } | tee out/versions.txt
+      - name: Install Pillow
+        run: |
+          python3 -m pip install --quiet --break-system-packages pillow
+          python3 -c "import PIL; print('Pillow', PIL.__version__)" | tee -a out/versions.txt
+      - name: Generate frames (timed)
+        run: |
+          /usr/bin/time -v python3 scripts/make_frames.py frames 48 960 540 2> out/make_frames.time.txt
+          echo "frame count: $(ls frames | wc -l)" | tee -a out/versions.txt
+          du -sh frames | tee -a out/versions.txt
+      - name: Encode with ffmpeg (timed)
+        run: |
+          /usr/bin/time -v ffmpeg -y -loglevel error -framerate 24 -i frames/f_%04d.png -c:v libx264 -pix_fmt yuv420p out/scene.mp4 2> out/ffmpeg.time.txt
+          ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames,r_frame_rate -show_entries format=duration,size -of default=noprint_wrappers=1 out/scene.mp4 | tee out/ffprobe.txt
+          ls -l out/scene.mp4 | tee -a out/ffprobe.txt
+      - name: Xvfb check
+        run: |
+          xvfb-run -a -s "-screen 0 1280x720x24" python3 - <<'PY' | tee out/xvfb.txt
+          import os
+          print("DISPLAY =", os.environ.get("DISPLAY"))
+          try:
+              from PIL import ImageGrab
+              print("ImageGrab import: ok")
+          except Exception as e:
+              print("ImageGrab import failed:", e)
+          print("a Python process ran inside an Xvfb session")
+          PY
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: render-out
+          path: |
+            out/
+            frames/
+          retention-days: 5
