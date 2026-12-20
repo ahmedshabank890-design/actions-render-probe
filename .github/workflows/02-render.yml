@@ -57,3 +57,34 @@ jobs:
             out/
             frames/
           retention-days: 5
+  verify-download:
+    needs: render
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download the artifact this run produced
+        uses: actions/download-artifact@v6
+        with:
+          name: render-out
+          path: downloaded
+      - name: Prove the downloaded bytes are intact
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          {
+            echo "## files downloaded back from the artifact service"
+            find downloaded -type f | sort | head -60
+            echo
+            echo "## frame count: $(find downloaded/frames -type f | wc -l)"
+            echo "## total size: $(du -sh downloaded | cut -f1)"
+            echo
+            echo "## sha256 of the rendered video"
+            sha256sum downloaded/out/scene.mp4
+            echo
+            echo "## video probe of the downloaded file"
+            ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames -show_entries format=duration -of default=noprint_wrappers=1 downloaded/out/scene.mp4
+          } | tee downloaded-verify.txt
+      - uses: actions/upload-artifact@v6
+        with:
+          name: download-verification
+          path: downloaded-verify.txt
+          retention-days: 5
