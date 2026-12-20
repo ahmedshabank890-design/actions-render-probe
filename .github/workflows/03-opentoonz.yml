@@ -1,0 +1,146 @@
+name: 03 opentoonz build and headless render
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install build dependencies
+        run: |
+          mkdir -p out
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config ninja-build ccache \
+            libboost-all-dev qtbase5-dev qt5-qmake qtscript5-dev qttools5-dev qttools5-dev-tools \
+            qtmultimedia5-dev qtwayland5 libqt5svg5-dev libqt5opengl5-dev libqt5multimedia5-plugins \
+            libqt5serialport5-dev libsuperlu-dev liblz4-dev libusb-1.0-0-dev liblzo2-dev libpng-dev \
+            libjpeg-dev libglew-dev freeglut3-dev libfreetype6-dev libjson-c-dev libmypaint-dev \
+            libopencv-dev libturbojpeg-dev libomp-dev xvfb
+      - name: Clone OpenToonz v1.8.0
+        run: |
+          OUT="$GITHUB_WORKSPACE/out"
+          git clone --depth 1 --branch v1.8.0 https://github.com/opentoonz/opentoonz.git
+          cd opentoonz
+          git log -1 --format='commit %H%n date %ci%n subject %s' | tee "$OUT/clone.txt"
+          du -sh . | tee -a "$OUT/clone.txt"
+      - name: Build bundled libtiff
+        run: |
+          OUT="$GITHUB_WORKSPACE/out"
+          cd "$GITHUB_WORKSPACE/opentoonz/thirdparty/tiff-4.0.3"
+          /usr/bin/time -f "libtiff configure+make wall %E" -o "$OUT/libtiff-time.txt" \
+            sh -c "CFLAGS='-fPIC' CXXFLAGS='-fPIC' ./configure --disable-jbig && make -j\"$(nproc)\"" \
+            > "$OUT/libtiff.log" 2>&1 || { echo "libtiff build FAILED"; tail -30 "$OUT/libtiff.log"; exit 1; }
+          cat "$OUT/libtiff-time.txt"
+      - name: Configure with cmake
+        run: |
+          OUT="$GITHUB_WORKSPACE/out"
+          cd "$GITHUB_WORKSPACE/opentoonz/toonz"
+          mkdir -p build && cd build
+          /usr/bin/time -f "cmake wall %E" -o "$OUT/cmake-time.txt" \
+            cmake ../sources -G Ninja -DCMAKE_BUILD_TYPE=Release -DWITH_TRANSLATION=OFF \
+              -DCMAKE_CXX_COMPILER_LAUNCHER=ccache > "$OUT/cmake.log" 2>&1 \
+            || { echo "cmake FAILED"; tail -60 "$OUT/cmake.log"; exit 1; }
+          cat "$OUT/cmake-time.txt"
+      - name: Build with ninja (timed, failure tolerated for reporting)
+        run: |
+          OUT="$GITHUB_WORKSPACE/out"
+          cd "$GITHUB_WORKSPACE/opentoonz/toonz/build"
+          set +e
+          /usr/bin/time -f "ninja wall %E" -o "$OUT/ninja-time.txt" ninja -j"$(nproc)" > "$OUT/ninja.log" 2>&1
+          rc=$?
+          set -e
+          {
+            echo "ninja exit code: $rc"
+            cat "$OUT/ninja-time.txt" 2>/dev/null || true
+            echo "--- last 40 log lines ---"
+            tail -40 "$OUT/ninja.log"
+          } | tee "$OUT/build-status.txt"
+          exit 0
+      - name: Report built binaries
+        run: |
+          OUT="$GITHUB_WORKSPACE/out"
+          B="$GITHUB_WORKSPACE/opentoonz/toonz/build"
+          {
+            echo "## expected binaries"
+            ls -l "$B/toonz/toonz" "$B/tcomposer/tcomposer" "$B/tconverter/tconverter" 2>&1 || true
+            echo
+            echo "## all executables under build/"
+            find "$B" -maxdepth 2 -type f -perm -u+x | head -40
+          } | tee "$OUT/binaries.txt"
+      - name: Seed config and smoke test the renderer headless
+        run: |
+          OUT="$GITHUB_WORKSPACE/out"
+          B="$GITHUB_WORKSPACE/opentoonz/toonz/build"
+          mkdir -p "$HOME/.config/OpenToonz"
+          cp -r "$GITHUB_WORKSPACE/opentoonz/stuff" "$HOME/.config/OpenToonz/" || true
+          {
+            echo "## tcomposer with QT_QPA_PLATFORM=offscreen (no X server)"
+            QT_QPA_PLATFORM=offscreen timeout 120 "$B/tcomposer/tcomposer" 2>&1 | head -40
+            echo "exit=$?"
+            echo
+            echo "## tcomposer under xvfb-run"
+            timeout 180 xvfb-run -a -s "-screen 0 1280x720x24" "$B/tcomposer/tcomposer" 2>&1 | head -40
+            echo "exit=$?"
+          } | tee "$OUT/tcomposer-smoke.txt"
+      - name: Fetch a public OpenToonz sample scene (run time only, never committed)
+        run: |
+          OUT="$GITHUB_WORKSPACE/out"
+          git clone --depth 1 https://github.com/opentoonz/opentoonz_sample.git /tmp/otsample 2>&1 | tail -3
+          {
+            echo "## sample repo cloned to /tmp/otsample (not committed to this repository)"
+            du -sh /tmp/otsample
+            ls -l /tmp/otsample/*.tnz
+          } | tee "$OUT/sample-scene.txt"
+      - name: Render frames with tcomposer under Xvfb (timed)
+        run: |
+          OUT="$GITHUB_WORKSPACE/out"
+          B="$GITHUB_WORKSPACE/opentoonz/toonz/build"
+          SCENE=/tmp/otsample/dwanko_run.tnz
+          mkdir -p "$OUT/render"
+          {
+            echo "## scene: $SCENE"
+            echo "## command: tcomposer <scene> -o out/render/ot..png -range 1 10"
+            set +e
+            /usr/bin/time -f "tcomposer wall %E" -o "$OUT/tcomposer-time.txt" \
+              timeout 900 xvfb-run -a -s "-screen 0 1280x720x24" \
+              "$B/tcomposer/tcomposer" "$SCENE" -o "$OUT/render/ot..png" -range 1 10 2>&1 | tail -40
+            echo "render exit=$?"
+            set -e
+            cat "$OUT/tcomposer-time.txt" 2>/dev/null || true
+            echo
+            echo "## files written"
+            ls -l "$OUT/render" || true
+            echo "frame count: $(ls "$OUT/render" 2>/dev/null | wc -l)"
+          } | tee "$OUT/render-attempt.txt"
+      - name: Verify rendered frames
+        run: |
+          OUT="$GITHUB_WORKSPACE/out"
+          python3 - <<'PY' 2>&1 | tee "$OUT/render-verify.txt"
+          import glob, os
+          try:
+              from PIL import Image
+          except ImportError:
+              Image = None
+          files = sorted(glob.glob(os.path.join(os.environ["GITHUB_WORKSPACE"], "out", "render", "*")))
+          print("files:", len(files))
+          for f in files[:12]:
+              size = os.path.getsize(f)
+              dims = ""
+              if Image is not None:
+                  try:
+                      with Image.open(f) as im:
+                          dims = f"{im.size[0]}x{im.size[1]} {im.mode}"
+                  except Exception as e:
+                      dims = f"unreadable: {e}"
+              print(f"{os.path.basename(f)}  {size} bytes  {dims}")
+          PY
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: opentoonz-logs
+          path: out/
+          retention-days: 5
