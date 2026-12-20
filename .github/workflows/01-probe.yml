@@ -1,0 +1,59 @@
+name: 01 probe runner
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - name: Runner facts
+        run: |
+          set -u
+          mkdir -p out
+          {
+            echo "## utc now"; date -u
+            echo; echo "## uname -a"; uname -a
+            echo; echo "## /etc/os-release"; cat /etc/os-release
+            echo; echo "## nproc"; nproc; echo "nproc --all:"; nproc --all
+            echo; echo "## cpuinfo model"; grep -m1 'model name' /proc/cpuinfo || true
+            echo; echo "## lscpu"; lscpu || true
+            echo; echo "## free -h"; free -h
+            echo; echo "## meminfo"; grep -E 'MemTotal|MemAvailable|SwapTotal' /proc/meminfo || true
+            echo; echo "## df -h"; df -h
+            echo; echo "## cgroup limits"
+            cat /sys/fs/cgroup/memory.max 2>/dev/null || echo "memory.max: n/a"
+            cat /sys/fs/cgroup/cpu.max 2>/dev/null || echo "cpu.max: n/a"
+            echo; echo "## runner env"; env | grep -E '^(ImageOS|ImageVersion|RUNNER_|GITHUB_RUN_ID)' | sort || true
+            echo; echo "## gpu detection"
+            (lspci -nn 2>/dev/null | grep -iE 'vga|3d|display') || echo "lspci: no display controller listed"
+            if command -v nvidia-smi >/dev/null; then nvidia-smi; else echo "nvidia-smi: not present"; fi
+            ls -l /dev/dri 2>/dev/null || echo "/dev/dri: absent"
+            if command -v glxinfo >/dev/null; then glxinfo -B; else echo "glxinfo: not installed"; fi
+            echo; echo "## python"; python3 --version; command -v python3; python3 -m pip --version || true
+            echo; echo "## ffmpeg"; if command -v ffmpeg >/dev/null; then ffmpeg -version | head -4; else echo "ffmpeg: not preinstalled"; fi
+            echo; echo "## toolchain"
+            gcc --version | head -1; cmake --version | head -1; make --version | head -1
+            qmake --version 2>/dev/null || echo "qmake: not installed"
+          } | tee out/runner-facts.txt
+      - name: CPU timing probe
+        run: |
+          python3 - >> out/runner-facts.txt <<'PY'
+          import time
+          t = time.time()
+          s = 0
+          for i in range(5_000_000):
+              s += i * i
+          print(f"\n## cpu loop 5e6 iterations: {time.time() - t:.2f}s")
+          PY
+          tail -4 out/runner-facts.txt
+      - name: Upload facts
+        uses: actions/upload-artifact@v6
+        with:
+          name: runner-facts
+          path: out/runner-facts.txt
+          retention-days: 5
