@@ -62,27 +62,27 @@ jobs:
       - name: Report built binaries
         run: |
           OUT="$GITHUB_WORKSPACE/out"
-          B="$GITHUB_WORKSPACE/opentoonz/toonz/build"
+          B="$GITHUB_WORKSPACE/opentoonz/toonz/build/bin"
           {
             echo "## expected binaries"
-            ls -l "$B/toonz/toonz" "$B/tcomposer/tcomposer" "$B/tconverter/tconverter" 2>&1 || true
+            ls -l "$B" 2>&1 | head -30 || true
             echo
             echo "## all executables under build/"
-            find "$B" -maxdepth 2 -type f -perm -u+x | head -40
+            find "$B" -maxdepth 1 -type f -perm -u+x | head -40
           } | tee "$OUT/binaries.txt"
       - name: Seed config and smoke test the renderer headless
         run: |
           OUT="$GITHUB_WORKSPACE/out"
-          B="$GITHUB_WORKSPACE/opentoonz/toonz/build"
+          B="$GITHUB_WORKSPACE/opentoonz/toonz/build/bin"
           mkdir -p "$HOME/.config/OpenToonz"
           cp -r "$GITHUB_WORKSPACE/opentoonz/stuff" "$HOME/.config/OpenToonz/" || true
           {
             echo "## tcomposer with QT_QPA_PLATFORM=offscreen (no X server)"
-            QT_QPA_PLATFORM=offscreen timeout 120 "$B/tcomposer/tcomposer" 2>&1 | head -40
+            QT_QPA_PLATFORM=offscreen timeout 120 "$B/tcomposer" 2>&1 | head -40
             echo "exit=$?"
             echo
             echo "## tcomposer under xvfb-run"
-            timeout 180 xvfb-run -a -s "-screen 0 1280x720x24" "$B/tcomposer/tcomposer" 2>&1 | head -40
+            timeout 180 xvfb-run -a -s "-screen 0 1280x720x24" "$B/tcomposer" 2>&1 | head -40
             echo "exit=$?"
           } | tee "$OUT/tcomposer-smoke.txt"
       - name: Fetch a public OpenToonz sample scene (run time only, never committed)
@@ -97,7 +97,7 @@ jobs:
       - name: Render frames with tcomposer under Xvfb (timed)
         run: |
           OUT="$GITHUB_WORKSPACE/out"
-          B="$GITHUB_WORKSPACE/opentoonz/toonz/build"
+          B="$GITHUB_WORKSPACE/opentoonz/toonz/build/bin"
           SCENE=/tmp/otsample/dwanko_run.tnz
           mkdir -p "$OUT/render"
           {
@@ -106,7 +106,7 @@ jobs:
             set +e
             /usr/bin/time -f "tcomposer wall %E" -o "$OUT/tcomposer-time.txt" \
               timeout 900 xvfb-run -a -s "-screen 0 1280x720x24" \
-              "$B/tcomposer/tcomposer" "$SCENE" -o "$OUT/render/ot..png" -range 1 10 2>&1 | tail -40
+              "$B/tcomposer" "$SCENE" -o "$OUT/render/ot..png" -range 1 10 2>&1 | tail -40
             echo "render exit=$?"
             set -e
             cat "$OUT/tcomposer-time.txt" 2>/dev/null || true
