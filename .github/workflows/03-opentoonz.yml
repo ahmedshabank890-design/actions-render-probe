@@ -78,6 +78,10 @@ jobs:
           cp -r "$GITHUB_WORKSPACE/opentoonz/stuff" "$HOME/.config/OpenToonz/" || true
           printf '[General]\nTOONZROOT=%s/.config/OpenToonz/stuff\n' "$HOME" > "$HOME/.config/OpenToonz/SystemVar.ini"
           echo "## seeded config"; ls -l "$HOME/.config/OpenToonz" | head; cat "$HOME/.config/OpenToonz/SystemVar.ini"
+          echo "## let tconverter seed the root and default project, as OpenToonz CI does"
+          QT_QPA_PLATFORM=offscreen timeout 120 "$B/tconverter" 2>&1 | tail -5 || true
+          echo "## projects after seeding"
+          find "$HOME/.config/OpenToonz/stuff/projects" -maxdepth 2 | head -20 || true
           {
             echo "## tcomposer with QT_QPA_PLATFORM=offscreen (no X server)"
             QT_QPA_PLATFORM=offscreen timeout 120 "$B/tcomposer" 2>&1 | head -40
@@ -101,6 +105,13 @@ jobs:
           OUT="$GITHUB_WORKSPACE/out"
           B="$GITHUB_WORKSPACE/opentoonz/toonz/build/bin"
           SCENE=/tmp/otsample/dwanko_run.tnz
+          PROJ=$(find "$HOME/.config/OpenToonz/stuff/projects" -maxdepth 1 -type d ! -path "*/projects" | head -1)
+          echo "## project folder found: ${PROJ:-none}"
+          if [ -n "$PROJ" ]; then
+            cp -r /tmp/otsample/. "$PROJ"/ 2>/dev/null || true
+            SCENE=$(find "$PROJ" -maxdepth 1 -name '*.tnz' | head -1)
+            echo "## scene inside the project: $SCENE"
+          fi
           mkdir -p "$OUT/render"
           {
             echo "## scene: $SCENE"
