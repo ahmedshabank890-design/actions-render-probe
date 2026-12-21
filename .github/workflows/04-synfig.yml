@@ -46,7 +46,7 @@ jobs:
           echo "install_ms=$((t1-t0))" | tee -a timings.txt
           tail -5 apt.log | tee -a runner.txt
           which synfig | tee -a runner.txt
-          synfig --version 2>&1 | tee -a runner.txt
+          (synfig --version 2>&1 || echo "version_exit=$?") | tee -a runner.txt
           du -sh /usr/share/synfig 2>/dev/null | tee -a runner.txt || true
           dpkg -L synfig 2>/dev/null | grep -iE 'examples|walk' | head -20 | tee -a runner.txt || true
 
@@ -86,6 +86,15 @@ jobs:
           echo "hd_frames=$n hd_ms=$((t1-t0))" | tee -a timings.txt
           ls out_1080p | head -3 | tee -a runner.txt
 
+      - name: Render 1920x1080 pinned to a single core
+        run: |
+          mkdir -p out_1core
+          t0=$(date +%s%3N)
+          taskset -c 0 synfig -t png -o out_1core/frame --begin-time 0s --end-time 1s scenes/walk1080.sif > render_1core.log 2>&1 || tail -20 render_1core.log
+          t1=$(date +%s%3N)
+          n=$(ls out_1core/*.png 2>/dev/null | wc -l)
+          echo "onecore_frames=$n onecore_ms=$((t1-t0))" | tee -a timings.txt
+
       - name: Encode mp4 from the 1080p frames
         run: |
           mkdir -p seq
@@ -116,6 +125,7 @@ jobs:
           path: |
             out_native
             out_1080p
+            out_1core
             video_1080p.mp4
             synfig_direct_native.mp4
             timings.txt
@@ -139,6 +149,7 @@ jobs:
           echo "== frame counts =="
           ls dl/out_native/*.png | wc -l
           ls dl/out_1080p/*.png | wc -l
+          ls dl/out_1core/*.png | wc -l
           echo "== how many 1080p frames are distinct =="
           md5sum dl/out_1080p/*.png | awk '{print $1}' | sort -u | wc -l
           echo "== first vs last frame =="
