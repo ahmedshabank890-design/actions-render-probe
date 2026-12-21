@@ -78,7 +78,7 @@ jobs:
         run: |
           t0=$(date +%s%3N)
           for i in 0 1 2 3; do
-            b=$((i*15)); e=$((b+15))
+            b=$((i*15)); e=$((b+14))
             synfig -t png -o out_par/f$i --begin-time ${b}f --end-time ${e}f scenes/walk1080.sif > render_par_$i.log 2>&1 &
           done
           wait
@@ -114,7 +114,9 @@ jobs:
       - name: Render straight to video with synfig's own ffmpeg target
         run: |
           t0=$(date +%s%3N)
-          synfig -t ffmpeg -o synfig_direct_1080p.mp4 --begin-time 0s --end-time 5s scenes/walk1080.sif > render_direct.log 2>&1 || tail -20 render_direct.log
+          synfig -t ffmpeg -o synfig_direct_1080p.mp4 --begin-time 0s --end-time 5s scenes/walk1080.sif > render_direct.log 2>&1 || true
+          echo "direct_exit_log:" | tee -a timings.txt
+          tail -25 render_direct.log | tee -a timings.txt
           t1=$(date +%s%3N)
           echo "direct_video_ms=$((t1-t0))" | tee -a timings.txt
           ls -la synfig_direct_1080p.mp4 2>/dev/null | tee -a timings.txt || true
@@ -143,6 +145,12 @@ jobs:
           name: synfig-render
           path: dl
 
+      - name: Install ffmpeg on the verifying runner
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg > /dev/null 2>&1
+          which ffmpeg ffprobe
+
       - name: Verify frames and video are real
         run: |
           set -x
@@ -159,6 +167,7 @@ jobs:
           echo "== a frame's real pixel size =="
           f=$(ls dl/out_1080p/frame.* | head -1)
           ls -la "$f"
+          file "$f"
           ffprobe -v error -show_entries stream=codec_name,width,height -of default=nw=1 "$f"
           echo "== video =="
           ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames,r_frame_rate -show_entries format=duration,size -of default=nw=1 dl/video_1080p.mp4
