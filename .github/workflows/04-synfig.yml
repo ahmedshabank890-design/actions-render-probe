@@ -48,6 +48,7 @@ jobs:
           which synfig | tee -a runner.txt
           synfig --version 2>&1 | tee -a runner.txt
           du -sh /usr/share/synfig 2>/dev/null | tee -a runner.txt || true
+          dpkg -L synfig 2>/dev/null | grep -iE 'examples|walk' | head -20 | tee -a runner.txt || true
 
       - name: Prepare scenes
         run: |
@@ -143,13 +144,9 @@ jobs:
           echo "== first vs last frame =="
           md5sum "$(ls dl/out_1080p/*.png | head -1)" "$(ls dl/out_1080p/*.png | tail -1)"
           echo "== a frame's real pixel size =="
-          python3 -c "
-import struct,glob
-f=sorted(glob.glob('dl/out_1080p/*.png'))[0]
-d=open(f,'rb').read(33)
-w,h=struct.unpack('>II', d[16:24])
-print(f, w, h, len(open(f,'rb').read()))
-"
+          f=$(ls dl/out_1080p/*.png | head -1)
+          ls -la "$f"
+          ffprobe -v error -show_entries stream=codec_name,width,height -of default=nw=1 "$f"
           echo "== video =="
           ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames,r_frame_rate -show_entries format=duration,size -of default=nw=1 dl/video_1080p.mp4
           echo "== timings =="
