@@ -186,8 +186,9 @@ jobs:
           zip -q -r frames_1080p.zip out_1080p out_par
           ls -la
           gh release create "run-${{ github.run_id }}" \
+            --repo "${{ github.repository }}" \
             --title "synfig render run ${{ github.run_id }}" \
             --notes "Automated Synfig render test on a GitHub-hosted runner." \
-            video_1080p.mp4 synfig_direct_1080p.mp4 timings.txt runner.txt \
+            video_1080p.mp4 timings.txt runner.txt \
             frame_1080p_first.png frame_1080p_last.png frame_native_first.png frames_1080p.zip
-          gh release view "run-${{ github.run_id }}" --json assets --jq '.assets[] | "\(.name) \(.size) \(.url)"'
+          gh release view "run-${{ github.run_id }}" --repo "${{ github.repository }}" --json assets --jq '.assets[] | "\(.name) \(.size) \(.url)"'
