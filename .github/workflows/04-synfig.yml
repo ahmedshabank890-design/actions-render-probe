@@ -1,0 +1,174 @@
+name: 04 synfig render
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+  SCENE_SHA: 714deeead952312e56aa57ca4f2020d620d788d0
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Runner spec
+        run: |
+          {
+            echo "== runner =="
+            uname -a
+            echo "cpus: $(nproc)"
+            lscpu | sed -n '1,14p'
+            free -h
+            df -h /
+            echo "== tools =="
+            python3 --version
+            ffmpeg -version | head -1
+            echo "== image =="
+            . /etc/os-release && echo "$PRETTY_NAME"
+          } | tee runner.txt
+
+      - name: Install synfig (headless CLI package)
+        run: |
+          set -o pipefail
+          t0=$(date +%s%3N)
+          sudo apt-get update -qq
+          if sudo apt-get install -y --no-install-recommends synfig > apt.log 2>&1; then
+            echo "installed_package=synfig" | tee -a timings.txt
+          else
+            echo "synfig package failed, falling back to synfigstudio" | tee -a timings.txt
+            sudo apt-get install -y --no-install-recommends synfigstudio >> apt.log 2>&1
+            echo "installed_package=synfigstudio" | tee -a timings.txt
+          fi
+          t1=$(date +%s%3N)
+          echo "install_ms=$((t1-t0))" | tee -a timings.txt
+          tail -5 apt.log | tee -a runner.txt
+          which synfig | tee -a runner.txt
+          synfig --version 2>&1 | tee -a runner.txt
+          du -sh /usr/share/synfig 2>/dev/null | tee -a runner.txt || true
+
+      - name: Prepare scenes
+        run: |
+          mkdir -p scenes out_native out_1080p
+          if [ -f /usr/share/synfig/examples/walk/walk.sif ]; then
+            cp /usr/share/synfig/examples/walk/walk.sif scenes/walk.sif
+            echo "scene_source=package" | tee -a timings.txt
+          else
+            curl -sSL -o scenes/walk.sif "https://raw.githubusercontent.com/synfig/synfig/${SCENE_SHA}/synfig-core/examples/walk/walk.sif"
+            echo "scene_source=github_raw_pinned" | tee -a timings.txt
+          fi
+          head -2 scenes/walk.sif | tee -a runner.txt
+          sed -e 's/width="200" height="450"/width="1920" height="1080"/' \
+              -e 's/view-box="-1.000000 2.250000 1.000000 -2.250000"/view-box="-2.000000 1.125000 2.000000 -1.125000"/' \
+              scenes/walk.sif > scenes/walk1080.sif
+          head -2 scenes/walk1080.sif | tee -a runner.txt
+          echo "synfig_cli_help:" | tee -a runner.txt
+          synfig --help 2>&1 | sed -n '1,40p' | tee -a runner.txt
+
+      - name: Render native canvas 200x450, 24 frames
+        run: |
+          t0=$(date +%s%3N)
+          synfig -t png -o out_native/frame scenes/walk.sif > render_native.log 2>&1 || tail -20 render_native.log
+          t1=$(date +%s%3N)
+          n=$(ls out_native/*.png 2>/dev/null | wc -l)
+          echo "native_frames=$n native_ms=$((t1-t0))" | tee -a timings.txt
+          ls out_native | head -3 | tee -a runner.txt
+
+      - name: Render 1920x1080, 60 frames
+        run: |
+          t0=$(date +%s%3N)
+          synfig -t png -o out_1080p/frame --begin-time 0s --end-time 5s scenes/walk1080.sif > render_1080.log 2>&1 || tail -20 render_1080.log
+          t1=$(date +%s%3N)
+          n=$(ls out_1080p/*.png 2>/dev/null | wc -l)
+          echo "hd_frames=$n hd_ms=$((t1-t0))" | tee -a timings.txt
+          ls out_1080p | head -3 | tee -a runner.txt
+
+      - name: Encode mp4 from the 1080p frames
+        run: |
+          mkdir -p seq
+          i=0
+          for f in $(ls out_1080p/*.png | sort); do
+            cp "$f" "seq/$(printf '%05d' $i).png"
+            i=$((i+1))
+          done
+          echo "seq_frames=$i" | tee -a timings.txt
+          t0=$(date +%s%3N)
+          ffmpeg -y -framerate 12 -i seq/%05d.png -c:v libx264 -pix_fmt yuv420p -crf 18 video_1080p.mp4 > ffmpeg.log 2>&1
+          t1=$(date +%s%3N)
+          echo "encode_ms=$((t1-t0))" | tee -a timings.txt
+          ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames,r_frame_rate -show_entries format=duration,size -of default=nw=1 video_1080p.mp4 | tee -a timings.txt
+
+      - name: Render straight to video with synfig's own ffmpeg target
+        run: |
+          t0=$(date +%s%3N)
+          synfig -t ffmpeg -o synfig_direct_native.mp4 scenes/walk.sif > render_direct.log 2>&1 || tail -20 render_direct.log
+          t1=$(date +%s%3N)
+          echo "direct_video_ms=$((t1-t0))" | tee -a timings.txt
+          ls -la synfig_direct_native.mp4 2>/dev/null | tee -a timings.txt || true
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: synfig-render
+          path: |
+            out_native
+            out_1080p
+            video_1080p.mp4
+            synfig_direct_native.mp4
+            timings.txt
+            runner.txt
+            render_1080.log
+
+  verify:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the artifact on a fresh runner
+        uses: actions/download-artifact@v4
+        with:
+          name: synfig-render
+          path: dl
+
+      - name: Verify frames and video are real
+        run: |
+          set -x
+          ls -la dl
+          echo "== frame counts =="
+          ls dl/out_native/*.png | wc -l
+          ls dl/out_1080p/*.png | wc -l
+          echo "== how many 1080p frames are distinct =="
+          md5sum dl/out_1080p/*.png | awk '{print $1}' | sort -u | wc -l
+          echo "== first vs last frame =="
+          md5sum "$(ls dl/out_1080p/*.png | head -1)" "$(ls dl/out_1080p/*.png | tail -1)"
+          echo "== a frame's real pixel size =="
+          python3 -c "
+import struct,glob
+f=sorted(glob.glob('dl/out_1080p/*.png'))[0]
+d=open(f,'rb').read(33)
+w,h=struct.unpack('>II', d[16:24])
+print(f, w, h, len(open(f,'rb').read()))
+"
+          echo "== video =="
+          ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames,r_frame_rate -show_entries format=duration,size -of default=nw=1 dl/video_1080p.mp4
+          echo "== timings =="
+          cat dl/timings.txt
+
+      - name: Publish result files as a release asset so they can be fetched without a login
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -x
+          cd dl
+          cp "$(ls out_1080p/*.png | head -1)" frame_1080p_first.png
+          cp "$(ls out_1080p/*.png | tail -1)" frame_1080p_last.png
+          cp "$(ls out_native/*.png | head -1)" frame_native_first.png
+          zip -q -r frames_1080p.zip out_1080p
+          ls -la
+          gh release create "run-${{ github.run_id }}" \
+            --title "synfig render run ${{ github.run_id }}" \
+            --notes "Automated Synfig render test on a GitHub-hosted runner." \
+            video_1080p.mp4 synfig_direct_native.mp4 timings.txt runner.txt \
+            frame_1080p_first.png frame_1080p_last.png frame_native_first.png frames_1080p.zip
+          gh release view "run-${{ github.run_id }}" --json assets --jq '.assets[] | "\(.name) \(.size) \(.url)"'
